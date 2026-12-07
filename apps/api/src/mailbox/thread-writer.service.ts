@@ -7,6 +7,7 @@ import {
 	Prisma as PrismaNamespace,
 	RecordSource,
 } from "@crm/db";
+import { isWorkspaceEmail } from "@crm/auth/workspace";
 import { Injectable, Logger } from "@nestjs/common";
 import { ActivityStampService } from "../crm/activity-stamp.service";
 import { InjectDatabase } from "../database/database.constants";
@@ -79,7 +80,10 @@ export class ThreadWriterService {
 
 		const repair = existing !== null;
 		const participants = [parsed.from, ...parsed.recipients];
-		const outbound = parsed.from.email === options.mailbox;
+		// Envoyé par un collègue (ex. contact@) et reçu en copie : c'est un envoi, pas une réponse.
+		const outbound =
+			parsed.from.email === options.mailbox ||
+			isWorkspaceEmail(parsed.from.email);
 
 		const thread = existing
 			? {
