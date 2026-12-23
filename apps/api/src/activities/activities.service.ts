@@ -217,7 +217,17 @@ export class ActivitiesService {
 	private anchor(
 		input: Pick<TimelineInput, "companyId" | "contactId" | "dealId">,
 	): Prisma.ActivityWhereInput {
-		if (input.dealId) return { dealId: input.dealId };
+		if (input.dealId) {
+			return {
+				OR: [
+					{ dealId: input.dealId },
+					{
+						emailThreadId: { not: null },
+						contact: { deals: { some: { dealId: input.dealId } } },
+					},
+				],
+			};
+		}
 		if (input.contactId) return { contactId: input.contactId };
 		if (input.companyId) return { companyId: input.companyId };
 		throw new BadRequestException(
