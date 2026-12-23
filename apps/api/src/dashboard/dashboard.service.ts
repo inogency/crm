@@ -1,4 +1,4 @@
-import { ActivityType, type Db, DealStage } from "@crm/db";
+import { ActivityType, type Db, DealStage, type Prisma } from "@crm/db";
 import { OPEN_DEAL_STAGES } from "@crm/db/deal-stage";
 import { activityMeta } from "@crm/validation/activity-meta";
 import { Injectable } from "@nestjs/common";
@@ -13,6 +13,8 @@ const OWNER_SELECT = {
 	email: true,
 	image: true,
 } as const;
+
+const REFERRER_FIELD_KEY = "apporteur";
 
 const TREND_MONTHS = 6;
 
@@ -37,9 +39,45 @@ export class DashboardService {
 		private readonly conversion: ConversionService,
 	) {}
 
+	private async ownedOrReferredBy(
+		userId: string,
+	): Promise<Prisma.DealWhereInput> {
+		const user = await this.db.user.findUnique({
+			where: { id: userId },
+			select: { name: true },
+		});
+		const name = user?.name.trim() ?? "";
+		const labels = [name, name.split(/\s+/)[0] ?? ""].filter(Boolean);
+
+		return {
+			OR: [
+				{ ownerId: userId },
+				{
+					fieldValues: {
+						some: {
+							field: {
+								entity: "DEAL",
+								key: REFERRER_FIELD_KEY,
+								archivedAt: null,
+							},
+							OR: [
+								{ userId },
+								...labels.map((label) => ({
+									option: {
+										label: { equals: label, mode: "insensitive" as const },
+									},
+								})),
+							],
+						},
+					},
+				},
+			],
+		};
+	}
+
 	async summary(actingUserId: string, input: DashboardSummaryInput) {
 		const mine = input.scope === "me";
-		const owned = mine ? { ownerId: actingUserId } : {};
+		const owned = mine ? await this.ownedOrReferredBy(actingUserId) : {};
 
 		const now = new Date();
 		const startOfMonth = monthStart(now, 0);
@@ -75,10 +113,14 @@ export class DashboardService {
 			}),
 			this.db.deal.findMany({
 				where: {
-					...owned,
-					OR: [
-						{ createdAt: { gte: trendStart } },
-						{ closedAt: { gte: trendStart } },
+					AND: [
+						owned,
+						{
+							OR: [
+								{ createdAt: { gte: trendStart } },
+								{ closedAt: { gte: trendStart } },
+							],
+						},
 					],
 				},
 				select: {
