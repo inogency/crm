@@ -1,6 +1,7 @@
 import {
 	type Db,
 	type FieldEntity,
+	type FieldType,
 	type Prisma,
 	Prisma as PrismaNamespace,
 } from "@crm/db";
@@ -26,6 +27,7 @@ import {
 } from "@nestjs/common";
 import { AgentTriggerService } from "../agent/agent-trigger.service";
 import { InjectDatabase } from "../database/database.constants";
+import type { Page } from "../trpc/list-input";
 import type {
 	FieldCreateInput,
 	FieldReorderInput,
@@ -42,6 +44,39 @@ const RELATIONS = {
 	CONTACT: "contact",
 	DEAL: "deal",
 } as const satisfies Record<FieldEntity, string>;
+
+type FieldValueSort = {
+	filled: Prisma.FieldValueWhereInput;
+	orderBy: (dir: Prisma.SortOrder) => Prisma.FieldValueOrderByWithRelationInput;
+};
+
+const TEXT_SORT: FieldValueSort = {
+	filled: { text: { not: "" } },
+	orderBy: (dir) => ({ text: dir }),
+};
+
+const VALUE_SORTS: Partial<Record<FieldType, FieldValueSort>> = {
+	NUMBER: {
+		filled: { number: { not: null } },
+		orderBy: (dir) => ({ number: dir }),
+	},
+	DATE: {
+		filled: { date: { not: null } },
+		orderBy: (dir) => ({ date: dir }),
+	},
+	CHECKBOX: {
+		filled: { bool: { not: null } },
+		orderBy: (dir) => ({ bool: dir }),
+	},
+	SELECT: {
+		filled: { optionId: { not: null } },
+		orderBy: (dir) => ({ option: { label: dir } }),
+	},
+	USER: {
+		filled: { userId: { not: null } },
+		orderBy: (dir) => ({ user: { name: dir } }),
+	},
+};
 
 @Injectable()
 export class FieldsService {
@@ -579,6 +614,51 @@ export class FieldsService {
 	}
 
 	/** Translates selected filter values (by field key) into `FieldValue` `AND` conditions. */
+	async dealIdsSortedByField(
+		key: string,
+		dir: Prisma.SortOrder,
+		where: Prisma.DealWhereInput,
+		{ skip, take }: Page,
+	): Promise<string[] | null> {
+		const definition = await this.db.fieldDefinition.findFirst({
+			where: { entity: "DEAL", key, archivedAt: null, showOnTable: true },
+			select: { id: true, type: true },
+		});
+		if (!definition) return null;
+
+		const sort = VALUE_SORTS[definition.type] ?? TEXT_SORT;
+		const filled = { fieldId: definition.id, ...sort.filled };
+		const filledWhere = { ...filled, deal: { is: where } };
+
+		const [values, filledCount] = await Promise.all([
+			this.db.fieldValue.findMany({
+				where: filledWhere,
+				orderBy: [
+					sort.orderBy(dir),
+					{ deal: { createdAt: "desc" } },
+					{ dealId: "asc" },
+				],
+				skip,
+				take,
+				select: { dealId: true },
+			}),
+			this.db.fieldValue.count({ where: filledWhere }),
+		]);
+
+		const ids = values.flatMap(({ dealId }) => (dealId ? [dealId] : []));
+		if (ids.length === take) return ids;
+
+		const empty = await this.db.deal.findMany({
+			where: { AND: [where, { fieldValues: { none: filled } }] },
+			orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+			skip: Math.max(0, skip - filledCount),
+			take: take - ids.length,
+			select: { id: true },
+		});
+
+		return [...ids, ...empty.map(({ id }) => id)];
+	}
+
 	fieldFilters(
 		definitions: FieldDefinitionWithOptions[],
 		selected: Record<string, string[]>,

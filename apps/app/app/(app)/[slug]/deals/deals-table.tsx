@@ -220,7 +220,7 @@ export function DealsTable() {
 	const uncounted = unconverted?.count ?? 0;
 	const openPipelineCents = openValueCents ?? (uncounted > 0 ? 0 : null);
 
-	const fieldColumns = useFieldColumns<DealRow>("DEAL");
+	const fieldColumns = useFieldColumns<DealRow>("DEAL", { sortable: true });
 	const columns = useMemo(
 		() =>
 			input.archived

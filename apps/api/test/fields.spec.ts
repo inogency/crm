@@ -15,6 +15,7 @@ import type { FaviconService } from "../src/companies/favicon.service";
 import { ContactsService } from "../src/contacts/contacts.service";
 import { ActivityStampService } from "../src/crm/activity-stamp.service";
 import { ConversionService } from "../src/currency/conversion.service";
+import { dealListInput } from "../src/deals/deals.contracts";
 import { DealsService } from "../src/deals/deals.service";
 import { FieldsService } from "../src/fields/fields.service";
 import { withDiscardedCrmEvents } from "./agent-trigger.stub";
@@ -682,5 +683,105 @@ describe("queueing a backfill", () => {
 			entity: "CONTACT",
 			keys: ["spec_website"],
 		});
+	});
+});
+
+describe("sorting deals by a field", () => {
+	const listInput = {
+		q: `Sorted ${suffix}`,
+		sort: "field:spec_source",
+		dir: "asc" as const,
+		page: 1,
+		pageSize: 2,
+	};
+	let input: Parameters<DealsService["list"]>[0];
+
+	beforeAll(async () => {
+		await fields.create({
+			entity: "DEAL",
+			label: "Spec source",
+			type: "SELECT",
+			options: [{ label: "Zed" }, { label: "Ann" }],
+			agentFilled: false,
+			agentBrief: null,
+			required: false,
+			showOnSheet: true,
+			showOnTable: true,
+			showOnFilter: true,
+		});
+		const field = await fields.byKey("DEAL", "spec_source");
+		const optionId = (label: string) =>
+			field.options.find((option) => option.label === label)?.id;
+
+		const rows = [
+			{ name: "blank old", source: undefined },
+			{ name: "zed", source: optionId("Zed") },
+			{ name: "cleared", source: null },
+			{ name: "ann", source: optionId("Ann") },
+			{ name: "blank new", source: undefined },
+		];
+		for (const [index, row] of rows.entries()) {
+			const deal = await db.deal.create({
+				data: {
+					name: `Sorted ${suffix} ${row.name}`,
+					companyId,
+					ownerId,
+					createdAt: new Date(Date.UTC(2026, 0, index + 1)),
+				},
+				select: { id: true },
+			});
+			if (row.source !== undefined) {
+				await db.fieldValue.create({
+					data: { fieldId: field.id, dealId: deal.id, optionId: row.source },
+				});
+			}
+		}
+		input = dealListInput.parse(listInput);
+	});
+
+	async function names(overrides: Partial<typeof input>) {
+		const { rows, total } = await deals.list({ ...input, ...overrides });
+		expect(total).toBe(5);
+		return rows.map((row) => row.name.replace(`Sorted ${suffix} `, ""));
+	}
+
+	it("orders by label with blanks last, whichever way it points", async () => {
+		expect(await names({ pageSize: 25 })).toEqual([
+			"ann",
+			"zed",
+			"blank new",
+			"cleared",
+			"blank old",
+		]);
+		expect(await names({ pageSize: 25, dir: "desc" })).toEqual([
+			"zed",
+			"ann",
+			"blank new",
+			"cleared",
+			"blank old",
+		]);
+	});
+
+	it("shows each deal once across pages", async () => {
+		const pages = [
+			await names({ page: 1 }),
+			await names({ page: 2 }),
+			await names({ page: 3 }),
+		];
+		expect(pages).toEqual([
+			["ann", "zed"],
+			["blank new", "cleared"],
+			["blank old"],
+		]);
+	});
+
+	it("falls back to the default order for a field that is not there", async () => {
+		expect(await names({ pageSize: 25, sort: "field:spec_gone" })).toEqual([
+			"blank new",
+			"ann",
+			"cleared",
+			"zed",
+			"blank old",
+		]);
 	});
 });

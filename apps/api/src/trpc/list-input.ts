@@ -47,6 +47,14 @@ export function resolveOrderBy<TOrderBy>(
 	return column ? column(input.dir) : fallback;
 }
 
+const FIELD_SORT_PREFIX = "field:";
+
+export function fieldSortKey(sort: string): string | null {
+	return sort.startsWith(FIELD_SORT_PREFIX)
+		? sort.slice(FIELD_SORT_PREFIX.length)
+		: null;
+}
+
 export function countsByKey<
 	TKey extends string,
 	TGroup extends { _count: { _all: number } } & {

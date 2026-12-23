@@ -40,6 +40,7 @@ import {
 	archivedFilter,
 	countsByKey,
 	FACET_UNASSIGNED,
+	fieldSortKey,
 	type ListResult,
 	type OrderByColumns,
 	ownerFilter,
@@ -115,7 +116,11 @@ export class DealsService {
 	async list(input: DealListInput) {
 		const filterableFields = await this.fields.filterableFieldsFor("DEAL");
 		const where = this.buildWhere(input, filterableFields);
-		const { skip, take } = paginate(input);
+		const page = paginate(input);
+		const sortKey = fieldSortKey(input.sort);
+		const sortedIds = sortKey
+			? await this.fields.dealIdsSortedByField(sortKey, input.dir, where, page)
+			: null;
 
 		const openWhere = { ...where, stage: { in: [...OPEN_DEAL_STAGES] } };
 		const base = await this.conversion.reportingCurrency();
@@ -123,9 +128,9 @@ export class DealsService {
 		const [rows, total, facetCounts, openValue, unconverted] =
 			await Promise.all([
 				this.db.deal.findMany({
-					where,
-					skip,
-					take,
+					where: sortedIds ? { id: { in: sortedIds } } : where,
+					skip: sortedIds ? 0 : page.skip,
+					take: page.take,
 					orderBy: resolveOrderBy(input, SORTABLE, [{ createdAt: "desc" }]),
 					select: {
 						id: true,
@@ -157,8 +162,16 @@ export class DealsService {
 			rows.map((row) => row.id),
 		);
 
+		const position = new Map(sortedIds?.map((id, index) => [id, index]));
+		const orderedRows = sortedIds
+			? rows.toSorted(
+					(left, right) =>
+						(position.get(left.id) ?? 0) - (position.get(right.id) ?? 0),
+				)
+			: rows;
+
 		return {
-			rows: rows.map(
+			rows: orderedRows.map(
 				({
 					amount,
 					baseAmount,

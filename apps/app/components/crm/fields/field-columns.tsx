@@ -33,6 +33,7 @@ function render(
 
 export function useFieldColumns<Row extends WithFields>(
 	entity: FieldEntity,
+	{ sortable = false }: { sortable?: boolean } = {},
 ): DataTableColumn<Row>[] {
 	const trpc = useTRPC();
 	const query = useQuery(
@@ -56,6 +57,7 @@ export function useFieldColumns<Row extends WithFields>(
 			.map((field) => ({
 				id: `field:${field.key}`,
 				header: field.label,
+				sortable,
 				width: "w-[12%]",
 				hideBelow: "lg" as const,
 				cell: (row: Row) => (
@@ -64,5 +66,5 @@ export function useFieldColumns<Row extends WithFields>(
 					</span>
 				),
 			}));
-	}, [fields, byId]);
+	}, [fields, byId, sortable]);
 }
